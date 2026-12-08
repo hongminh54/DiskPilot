@@ -1,0 +1,19 @@
+# Rust build output
+/target/
+
+# Local credentials and environment overrides
+.env
+.env.*
+!.env.example
+
+# Local logs and crash dumps
+*.log
+*.dmp
+
+# Graphify generated data that is machine-local or rebuilt by graphify update
+/graphify-out/cache/
+/graphify-out/.graphify_build_state.json
+/graphify-out/.graphify_labels.json
+/graphify-out/.graphify_labels.json.sig
+/graphify-out/.graphify_labels.pending.json
+/graphify-out/.graphify_partition_cache.json
