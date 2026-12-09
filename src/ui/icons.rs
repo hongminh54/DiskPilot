@@ -99,12 +99,11 @@ pub fn paint(ui: &mut egui::Ui, rect: Rect, icon: Icon, color: Color32) {
             }
         }
         Icon::Settings => {
-            canvas.line(&[(4.0, 7.0), (20.0, 7.0)]);
-            canvas.circle(10.0, 7.0, 2.2);
-            canvas.line(&[(4.0, 12.0), (20.0, 12.0)]);
-            canvas.circle(16.0, 12.0, 2.2);
-            canvas.line(&[(4.0, 17.0), (20.0, 17.0)]);
-            canvas.circle(8.0, 17.0, 2.2);
+            // A gear reads as "settings" at every size; stacked slider rows collapsed
+            // into a solid blob once the stroke was thicker than the gaps between rows.
+            canvas.circle(12.0, 12.0, 7.0);
+            canvas.circle(12.0, 12.0, 2.9);
+            canvas.teeth(12.0, 12.0, 8, 7.0, 9.6);
         }
         Icon::Drive => {
             canvas.rounded(3.0, 7.0, 18.0, 10.0, 2.0);
@@ -188,6 +187,19 @@ impl Canvas {
         let scale = self.rect.width() / 24.0;
         self.painter
             .circle_stroke(self.point(x, y), radius * scale, self.stroke);
+    }
+
+    /// Evenly spaced radial spokes between two radii, used for gear teeth.
+    fn teeth(&self, x: f32, y: f32, count: usize, inner: f32, outer: f32) {
+        for index in 0..count {
+            let step = index as f32 / count as f32;
+            let (offset_sin, offset_cos) =
+                (step * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2).sin_cos();
+            self.line(&[
+                (x + offset_cos * inner, y + offset_sin * inner),
+                (x + offset_cos * outer, y + offset_sin * outer),
+            ]);
+        }
     }
 
     fn dot(&self, x: f32, y: f32) {
@@ -353,6 +365,16 @@ mod tests {
             render(Icon::Warning, 24.0)
                 .iter()
                 .all(|shape| painted_in(shape, TINT))
+        );
+    }
+
+    #[test]
+    fn the_settings_glyph_is_a_gear_rather_than_stacked_sliders() {
+        let shapes = render(Icon::Settings, 24.0);
+        assert_eq!(
+            shapes.len(),
+            10,
+            "the gear is two rings plus eight teeth, not three slider rows"
         );
     }
 
