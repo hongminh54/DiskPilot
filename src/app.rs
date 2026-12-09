@@ -293,11 +293,11 @@ impl DiskPilotApp {
                 tokens::type_scale::SECTION_TITLE,
                 palette.accent,
             );
-            ui.label(
-                egui::RichText::new("DiskPilot")
-                    .size(tokens::type_scale::CARD_TITLE)
-                    .strong(),
-            );
+            ui.label(components::emphasis(
+                "DiskPilot",
+                tokens::type_scale::CARD_TITLE,
+                palette.text_primary,
+            ));
         });
         components::caption(ui, &palette, "STORAGE MANAGER");
         ui.add_space(tokens::space::XXL);
@@ -366,28 +366,34 @@ impl DiskPilotApp {
                 .iter()
                 .map(|drive| drive.free_bytes)
                 .fold(0_u64, u64::saturating_add);
-            ui.columns(3, |columns| {
-                components::metric_tile(
-                    &mut columns[0],
-                    &palette,
-                    Icon::Drive,
-                    "Detected drives",
-                    &self.drives.len().to_string(),
-                );
-                components::metric_tile(
-                    &mut columns[1],
-                    &palette,
-                    Icon::Analyzer,
-                    "Combined capacity",
-                    &storage::format_bytes(capacity),
-                );
-                components::metric_tile(
-                    &mut columns[2],
-                    &palette,
-                    Icon::Success,
-                    "Available space",
-                    &storage::format_bytes(available),
-                );
+            let metric_columns = if ui.available_width() >= 520.0 { 3 } else { 1 };
+            ui.columns(metric_columns, |columns| {
+                let tiles = [
+                    (
+                        Icon::Drive,
+                        "Detected drives",
+                        self.drives.len().to_string(),
+                    ),
+                    (
+                        Icon::Analyzer,
+                        "Combined capacity",
+                        storage::format_bytes(capacity),
+                    ),
+                    (
+                        Icon::Success,
+                        "Available space",
+                        storage::format_bytes(available),
+                    ),
+                ];
+                for (index, (icon, label, value)) in tiles.iter().enumerate() {
+                    components::metric_tile(
+                        &mut columns[index % metric_columns],
+                        &palette,
+                        *icon,
+                        label,
+                        value,
+                    );
+                }
             });
             components::caption(
                 ui,
@@ -406,39 +412,36 @@ impl DiskPilotApp {
                 (Page::Relocation, Icon::Move, "Relocate data"),
                 (Page::Cleanup, Icon::Cleanup, "Review cleanup"),
             ] {
-                ui.horizontal(|ui| {
-                    crate::ui::icons::draw(ui, icon, tokens::layout::ICON_SMALL, palette.accent);
-                    if components::secondary_button(ui, &palette, label).clicked() {
-                        if label == "Scan a drive" {
-                            self.scan_mode = ScanMode::Drive;
-                            if self.scan_drive.is_empty() {
-                                self.scan_drive = self
-                                    .drives
-                                    .iter()
-                                    .find(|drive| {
-                                        drive.root.trim_end_matches('\\').eq_ignore_ascii_case("C:")
-                                            && matches!(
-                                                drive.drive_type.as_str(),
-                                                "Fixed drive" | "Removable drive"
-                                            )
+                if components::secondary_button_with_icon(ui, &palette, icon, label).clicked() {
+                    if label == "Scan a drive" {
+                        self.scan_mode = ScanMode::Drive;
+                        if self.scan_drive.is_empty() {
+                            self.scan_drive = self
+                                .drives
+                                .iter()
+                                .find(|drive| {
+                                    drive.root.trim_end_matches('\\').eq_ignore_ascii_case("C:")
+                                        && matches!(
+                                            drive.drive_type.as_str(),
+                                            "Fixed drive" | "Removable drive"
+                                        )
+                                })
+                                .or_else(|| {
+                                    self.drives.iter().find(|drive| {
+                                        matches!(
+                                            drive.drive_type.as_str(),
+                                            "Fixed drive" | "Removable drive"
+                                        )
                                     })
-                                    .or_else(|| {
-                                        self.drives.iter().find(|drive| {
-                                            matches!(
-                                                drive.drive_type.as_str(),
-                                                "Fixed drive" | "Removable drive"
-                                            )
-                                        })
-                                    })
-                                    .map(|drive| drive.root.clone())
-                                    .unwrap_or_default();
-                            }
-                        } else if label == "Analyze a folder" {
-                            self.scan_mode = ScanMode::Folder;
+                                })
+                                .map(|drive| drive.root.clone())
+                                .unwrap_or_default();
                         }
-                        self.page = page;
+                    } else if label == "Analyze a folder" {
+                        self.scan_mode = ScanMode::Folder;
                     }
-                });
+                    self.page = page;
+                }
             }
         });
         if self.drives.is_empty() {
@@ -476,25 +479,19 @@ impl DiskPilotApp {
                     ui,
                     &palette,
                     tone,
-                    format!(
-                        "C: has {} free ({free_percent:.1}%). Your configured threshold is {:.0}% free.",
-                        storage::format_bytes(drive.free_bytes),
-                        if tone == Tone::Danger {
-                            self.config.critical_free_percent
-                        } else {
-                            self.config.warning_free_percent
-                        }
-                    ),
+                    "C: free space is below your configured threshold. Nothing is moved or \
+                     removed until you review it.",
                 );
+                ui.add_space(tokens::space::SM);
                 ui.horizontal(|ui| {
-                    components::caption(
-                        ui,
-                        &palette,
-                        "Review folders before moving or removing anything.",
-                    );
                     if components::primary_button(ui, &palette, "Analyze a folder").clicked() {
                         self.page = Page::Analyzer;
                     }
+                    components::caption(
+                        ui,
+                        &palette,
+                        "Choose folders to move or clean up; every change is confirmed first.",
+                    );
                 });
             }
         } else if !self.loading {
@@ -545,64 +542,84 @@ impl DiskPilotApp {
                 }
             });
         let mut changed = false;
+        let themes = [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System];
+        let theme_labels: Vec<&str> = themes.iter().map(|mode| mode.label()).collect();
+        let theme_index = themes
+            .iter()
+            .position(|mode| *mode == self.config.theme)
+            .unwrap_or(0);
 
-        components::section_title(ui, &palette, "Appearance");
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Theme").size(tokens::type_scale::BODY));
-            for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::System] {
-                if ui
-                    .selectable_value(&mut self.config.theme, mode, mode.label())
-                    .clicked()
-                {
-                    changed = true;
-                    self.theme.set_mode(mode);
-                }
-            }
+        let theme_choice = components::card(ui, &palette, false, |ui| {
+            components::section_title(ui, &palette, "Appearance");
+            ui.add_space(tokens::space::SM);
+            let choice = components::form_row(ui, &palette, "Theme", |ui| {
+                components::segmented(ui, &palette, &theme_labels, theme_index)
+            });
+            components::caption(
+                ui,
+                &palette,
+                if self.config.theme == ThemeMode::System {
+                    "Follows the Windows app-mode setting; DiskPilot re-checks it about every 30 seconds."
+                } else {
+                    "Applies to every page and component at once."
+                },
+            );
+            choice
         });
-        components::caption(
-            ui,
-            &palette,
-            if self.config.theme == ThemeMode::System {
-                "Follows the Windows app-mode setting; DiskPilot re-checks it about every 30 seconds."
-            } else {
-                "Applies to every page and component at once."
-            },
-        );
-        ui.add_space(tokens::space::LG);
-
-        components::section_title(ui, &palette, "Capacity warnings");
-        changed |= ui
-            .add(
-                egui::Slider::new(&mut self.config.warning_free_percent, 1.0..=50.0)
-                    .text("Warning when free space is at or below (%)"),
-            )
-            .changed();
-        changed |= ui
-            .add(
-                egui::Slider::new(&mut self.config.critical_free_percent, 1.0..=30.0)
-                    .text("Critical when free space is at or below (%)"),
-            )
-            .changed();
-        if self.config.critical_free_percent > self.config.warning_free_percent {
-            self.config.critical_free_percent = self.config.warning_free_percent;
+        if let Some(index) = theme_choice {
+            let mode = themes[index];
+            self.config.theme = mode;
+            self.theme.set_mode(mode);
             changed = true;
         }
-        components::caption(
-            ui,
-            &palette,
-            "The Dashboard colors and low-space notices follow these two values.",
-        );
-        ui.add_space(tokens::space::XXL);
-        components::section_title(ui, &palette, "About DiskPilot");
-        ui.horizontal(|ui| {
-            components::caption(ui, &palette, "Version");
-            ui.label(egui::RichText::new(env!("CARGO_PKG_VERSION")).size(tokens::type_scale::BODY));
+        ui.add_space(tokens::space::MD);
+
+        let warnings_changed = components::card(ui, &palette, false, |ui| {
+            components::section_title(ui, &palette, "Capacity warnings");
+            ui.add_space(tokens::space::SM);
+            let mut edited = components::form_row(ui, &palette, "Warning at or below", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.config.warning_free_percent, 1.0..=50.0)
+                        .suffix(" %"),
+                )
+                .changed()
+            });
+            edited |= components::form_row(ui, &palette, "Critical at or below", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.config.critical_free_percent, 1.0..=30.0)
+                        .suffix(" %"),
+                )
+                .changed()
+            });
+            if self.config.critical_free_percent > self.config.warning_free_percent {
+                self.config.critical_free_percent = self.config.warning_free_percent;
+                edited = true;
+            }
+            components::caption(
+                ui,
+                &palette,
+                "The Dashboard colours and low-space notices follow these two values.",
+            );
+            edited
         });
-        components::caption(
-            ui,
-            &palette,
-            "Disk capacity and file metadata are processed locally on this PC.",
-        );
+        changed |= warnings_changed;
+        ui.add_space(tokens::space::MD);
+
+        components::card(ui, &palette, false, |ui| {
+            components::section_title(ui, &palette, "About DiskPilot");
+            ui.add_space(tokens::space::SM);
+            ui.horizontal(|ui| {
+                components::caption(ui, &palette, "Version");
+                ui.label(
+                    egui::RichText::new(env!("CARGO_PKG_VERSION")).size(tokens::type_scale::BODY),
+                );
+            });
+            components::caption(
+                ui,
+                &palette,
+                "Disk capacity and file metadata are processed locally on this PC.",
+            );
+        });
 
         if changed {
             match self.commit_config() {
@@ -1001,19 +1018,16 @@ impl DiskPilotApp {
         }
         if self.relocation_receiver.is_none() {
             let junction = self.relocation_junction;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Mode").size(tokens::type_scale::BODY));
-                ui.selectable_value(
-                    &mut self.relocation_junction,
-                    false,
-                    egui::RichText::new("Move only").size(tokens::type_scale::BODY),
-                );
-                ui.selectable_value(
-                    &mut self.relocation_junction,
-                    true,
-                    egui::RichText::new("Move + Junction").size(tokens::type_scale::BODY),
-                );
+            let modes = [false, true];
+            let labels = ["Move only", "Move + junction"];
+            let mode_index = usize::from(self.relocation_junction);
+            let mut mode_choice = None;
+            components::form_row(ui, &palette, "Mode", |ui| {
+                mode_choice = components::segmented(ui, &palette, &labels, mode_index);
             });
+            if let Some(index) = mode_choice {
+                self.relocation_junction = modes[index];
+            }
             if junction != self.relocation_junction {
                 self.relocation_plan = None;
                 self.confirm_move = false;
@@ -1743,10 +1757,6 @@ impl DiskPilotApp {
                  moves. Nothing is copied, deleted, or linked without a plan you confirm.",
             )
             .show(ui, &palette, |_ui| {});
-        ui.label(
-            "DiskPilot watches the free space of the drives your rules read from and suggests \
-             moves. Nothing is copied, deleted, or linked without a plan you confirm.",
-        );
         components::card(ui, &palette, false, |ui| {
             components::section_title(ui, &palette, "Watching");
             let was_enabled = self.config.automation.monitor_enabled;
@@ -1771,29 +1781,43 @@ impl DiskPilotApp {
                     },
                 );
             });
-            let minutes = &mut self.config.automation.check_interval_minutes;
-            let slider = ui.add(egui::Slider::new(minutes, 1..=720).text("Every (minutes)"));
-            if slider.drag_stopped() {
-                restart = true;
-            }
-            let warning = &mut self.config.automation.warning_free_gb;
-            let warning_slider = ui.add(egui::Slider::new(warning, 1..=512).text("Suggest below"));
-            let critical = &mut self.config.automation.critical_free_gb;
-            let critical_slider =
-                ui.add(egui::Slider::new(critical, 1..=512).text("Critical below"));
-            ui.label(format!(
-                "Thresholds apply to the free space of a watched drive; the destination must keep {} free.",
-                storage::format_bytes(self.config.automation.destination_reserve_gb * 1024 * 1024 * 1024)
-            ));
-            let reserve = &mut self.config.automation.destination_reserve_gb;
-            let reserve_slider =
-                ui.add(egui::Slider::new(reserve, 1..=512).text("Destination reserve"));
-            if warning_slider.drag_stopped()
-                || critical_slider.drag_stopped()
-                || reserve_slider.drag_stopped()
-            {
-                restart = true;
-            }
+            ui.add_space(tokens::space::SM);
+            let interval = components::form_row(ui, &palette, "Check every", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.config.automation.check_interval_minutes, 1..=720)
+                        .suffix(" min"),
+                )
+            });
+            restart |= interval.drag_stopped();
+            let warning = components::form_row(ui, &palette, "Suggest below", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.config.automation.warning_free_gb, 1..=512)
+                        .suffix(" GB"),
+                )
+            });
+            let critical = components::form_row(ui, &palette, "Critical below", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.config.automation.critical_free_gb, 1..=512)
+                        .suffix(" GB"),
+                )
+            });
+            components::caption(
+                ui,
+                &palette,
+                format!(
+                    "Thresholds apply to the free space of a watched drive; the destination must keep {} free.",
+                    storage::format_bytes(
+                        self.config.automation.destination_reserve_gb * 1024 * 1024 * 1024
+                    )
+                ),
+            );
+            let reserve = components::form_row(ui, &palette, "Destination reserve", |ui| {
+                ui.add(
+                    egui::Slider::new(&mut self.config.automation.destination_reserve_gb, 1..=512)
+                        .suffix(" GB"),
+                )
+            });
+            restart |= warning.drag_stopped() || critical.drag_stopped() || reserve.drag_stopped();
             if self.config.automation.critical_free_gb > self.config.automation.warning_free_gb {
                 self.config.automation.critical_free_gb = self.config.automation.warning_free_gb;
                 restart = true;
@@ -2101,6 +2125,44 @@ impl DiskPilotApp {
             components::banner(ui, &palette, Tone::Warning, message);
             ui.add_space(tokens::space::SM);
         }
+        let filters = [
+            ActivityFilter::All,
+            ActivityFilter::Moves,
+            ActivityFilter::Scans,
+            ActivityFilter::Junctions,
+            ActivityFilter::Automation,
+            ActivityFilter::Cleanups,
+        ];
+        let filter_labels = [
+            "All",
+            "Moves",
+            "Scans",
+            "Junctions",
+            "Automation",
+            "Cleanups",
+        ];
+        let filter_index = filters
+            .iter()
+            .position(|filter| *filter == self.activity_filter)
+            .unwrap_or(0);
+        let mut filter_choice = None;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Show")
+                    .size(tokens::type_scale::SECONDARY)
+                    .color(palette.text_secondary),
+            );
+            filter_choice = components::segmented(ui, &palette, &filter_labels, filter_index);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if components::secondary_button(ui, &palette, "Clear history…").clicked() {
+                    self.confirm_clear_activity = true;
+                }
+            });
+        });
+        if let Some(index) = filter_choice {
+            self.activity_filter = filters[index];
+        }
+        ui.add_space(tokens::space::SM);
         ui.horizontal(|ui| {
             crate::ui::icons::draw(
                 ui,
@@ -2108,37 +2170,14 @@ impl DiskPilotApp {
                 tokens::layout::ICON_SMALL,
                 palette.text_secondary,
             );
-            ui.label(egui::RichText::new("Show").size(tokens::type_scale::BODY));
-            ui.selectable_value(&mut self.activity_filter, ActivityFilter::All, "All");
-            ui.selectable_value(&mut self.activity_filter, ActivityFilter::Moves, "Moves");
-            ui.selectable_value(&mut self.activity_filter, ActivityFilter::Scans, "Scans");
-            ui.selectable_value(
-                &mut self.activity_filter,
-                ActivityFilter::Junctions,
-                "Junctions",
+            ui.add(
+                egui::TextEdit::singleline(&mut self.activity_search)
+                    .hint_text("Search path or message")
+                    .margin(egui::Vec2::new(10.0, 8.0))
+                    .font(egui::FontId::proportional(tokens::type_scale::BODY))
+                    .desired_width(ui.available_width()),
             );
-            ui.selectable_value(
-                &mut self.activity_filter,
-                ActivityFilter::Automation,
-                "Automation",
-            );
-            ui.selectable_value(
-                &mut self.activity_filter,
-                ActivityFilter::Cleanups,
-                "Cleanups",
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if components::secondary_button(ui, &palette, "Clear history…").clicked() {
-                    self.confirm_clear_activity = true;
-                }
-            });
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.activity_search)
-                .hint_text("Search path or message")
-                .font(egui::FontId::proportional(tokens::type_scale::BODY))
-                .desired_width(ui.available_width()),
-        );
         if self.confirm_clear_activity {
             match components::confirm_dialog(
                 ui,
@@ -2192,64 +2231,91 @@ impl DiskPilotApp {
             return;
         }
         visible.truncate(120);
-        egui::Grid::new("activity-history")
-            .num_columns(5)
-            .spacing([tokens::space::LG, tokens::space::XS])
-            .striped(true)
-            .show(ui, |ui| {
-                for heading in ["Time", "Operation", "Status", "Detail", "Size"] {
-                    ui.label(
-                        egui::RichText::new(heading)
-                            .size(tokens::type_scale::SECONDARY)
-                            .strong()
-                            .color(palette.text_secondary),
-                    );
-                }
-                ui.end_row();
-                for entry in visible.iter() {
-                    ui.label(
-                        egui::RichText::new(activity::format_time(entry.at))
-                            .size(tokens::type_scale::SECONDARY)
-                            .color(palette.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(entry.action.label()).size(tokens::type_scale::BODY),
-                    );
-                    ui.label(
-                        egui::RichText::new(entry.status.label())
-                            .size(tokens::type_scale::SECONDARY)
-                            .color(Self::status_tone(entry.status).color(&palette)),
-                    );
-                    ui.vertical(|ui| {
-                        if !entry.path.is_empty() || !entry.target.is_empty() {
-                            let paths = if entry.target.is_empty() {
-                                entry.path.clone()
-                            } else {
-                                format!("{} → {}", entry.path, entry.target)
-                            };
-                            ui.label(
-                                egui::RichText::new(paths)
+        let columns = [
+            components::Column::new("Time", 140.0),
+            components::Column::new("Operation", 110.0),
+            components::Column::new("Status", 100.0),
+            components::Column::new("Detail", 0.0),
+            components::Column::new("Size", 84.0).right(),
+        ];
+        let widths = components::table_widths(ui.available_width(), &columns);
+        components::table_header(ui, &palette, &columns, &widths);
+        for (index, entry) in visible.iter().enumerate() {
+            let paths = if entry.target.is_empty() {
+                entry.path.clone()
+            } else {
+                format!("{} → {}", entry.path, entry.target)
+            };
+            let detail_tip = if paths.is_empty() {
+                entry.message.clone()
+            } else {
+                format!("{}\n{paths}", entry.message)
+            };
+            components::table_row(
+                ui,
+                &palette,
+                &columns,
+                &widths,
+                index % 2 == 1,
+                |column, ui| match column {
+                    0 => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(activity::format_time(entry.at))
                                     .size(tokens::type_scale::SECONDARY)
                                     .color(palette.text_secondary),
-                            );
-                        }
-                        ui.label(
-                            egui::RichText::new(entry.message.clone())
-                                .size(tokens::type_scale::BODY),
+                            )
+                            .truncate(),
                         );
-                    });
-                    ui.label(
-                        egui::RichText::new(if entry.bytes > 0 {
-                            storage::format_bytes(entry.bytes)
-                        } else {
-                            "—".to_owned()
-                        })
-                        .size(tokens::type_scale::SECONDARY)
-                        .color(palette.text_secondary),
-                    );
-                    ui.end_row();
-                }
-            });
+                    }
+                    1 => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(entry.action.label())
+                                    .size(tokens::type_scale::BODY)
+                                    .color(palette.text_primary),
+                            )
+                            .truncate(),
+                        );
+                    }
+                    2 => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(entry.status.label())
+                                    .size(tokens::type_scale::SECONDARY)
+                                    .color(Self::status_tone(entry.status).color(&palette)),
+                            )
+                            .truncate(),
+                        );
+                    }
+                    3 => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(entry.message.clone())
+                                    .size(tokens::type_scale::BODY)
+                                    .color(palette.text_primary),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&detail_tip);
+                    }
+                    _ => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(if entry.bytes > 0 {
+                                    storage::format_bytes(entry.bytes)
+                                } else {
+                                    "—".to_owned()
+                                })
+                                .size(tokens::type_scale::SECONDARY)
+                                .color(palette.text_secondary),
+                            )
+                            .truncate(),
+                        );
+                    }
+                },
+            );
+        }
         if total > visible.len() {
             components::caption(
                 ui,
@@ -2289,13 +2355,16 @@ impl DiskPilotApp {
         );
         ui.add_space(tokens::space::SM);
 
-        let days = &mut self.config.cleanup.min_age_days;
-        let slider = ui
-            .add(egui::Slider::new(days, 1..=365).text("Only files untouched for at least (days)"));
-        if slider.drag_stopped() {
+        let busy = self.cleanup_scan.is_some() || self.cleanup_run.is_some();
+        let age = components::form_row(ui, &palette, "Only files untouched for", |ui| {
+            ui.add(
+                egui::Slider::new(&mut self.config.cleanup.min_age_days, 1..=365).suffix(" days"),
+            )
+            .drag_stopped()
+        });
+        if age {
             let _ = self.commit_config();
         }
-        let busy = self.cleanup_scan.is_some() || self.cleanup_run.is_some();
         ui.horizontal(|ui| {
             ui.add_enabled_ui(!busy, |ui| {
                 if components::primary_button(ui, &palette, "Scan temp folder").clicked() {
@@ -2334,15 +2403,15 @@ impl DiskPilotApp {
 
         ui.add_space(tokens::space::SM);
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!(
+            ui.label(components::emphasis(
+                format!(
                     "{} files, {}",
                     summary.candidates.len(),
                     storage::format_bytes(summary.bytes_total)
-                ))
-                .size(tokens::type_scale::BODY)
-                .strong(),
-            );
+                ),
+                tokens::type_scale::BODY,
+                palette.text_primary,
+            ));
             components::caption(
                 ui,
                 &palette,
@@ -2391,68 +2460,80 @@ impl DiskPilotApp {
             });
         });
 
-        egui::Grid::new("cleanup-files")
-            .num_columns(4)
-            .spacing([tokens::space::MD, tokens::space::XS])
-            .striped(true)
-            .show(ui, |ui| {
-                for heading in ["", "File", "Modified", "Size"] {
-                    ui.label(
-                        egui::RichText::new(heading)
-                            .size(tokens::type_scale::SECONDARY)
-                            .strong()
-                            .color(palette.text_secondary),
-                    );
-                }
-                ui.end_row();
-                for candidate in summary.candidates.iter().take(400) {
-                    let mut checked = summary.is_selected(&candidate.path, &self.cleanup_selected);
-                    if ui
-                        .checkbox(&mut checked, "")
-                        .on_hover_text("Include this file in the recycle list")
-                        .changed()
-                    {
-                        if checked {
-                            if !self.cleanup_selected.contains(&candidate.path) {
-                                self.cleanup_selected.push(candidate.path.clone());
+        let columns = [
+            components::Column::new("", 28.0),
+            components::Column::new("File", 0.0),
+            components::Column::new("Modified", 150.0),
+            components::Column::new("Size", 92.0).right(),
+        ];
+        let widths = components::table_widths(ui.available_width(), &columns);
+        components::table_header(ui, &palette, &columns, &widths);
+        for (index, candidate) in summary.candidates.iter().take(400).enumerate() {
+            let mut checked = summary.is_selected(&candidate.path, &self.cleanup_selected);
+            components::table_row(
+                ui,
+                &palette,
+                &columns,
+                &widths,
+                index % 2 == 1,
+                |column, ui| match column {
+                    0 => {
+                        if ui
+                            .checkbox(&mut checked, "")
+                            .on_hover_text("Include this file in the recycle list")
+                            .changed()
+                        {
+                            if checked {
+                                if !self.cleanup_selected.contains(&candidate.path) {
+                                    self.cleanup_selected.push(candidate.path.clone());
+                                }
+                            } else {
+                                self.cleanup_selected.retain(|path| path != &candidate.path);
                             }
-                        } else {
-                            self.cleanup_selected.retain(|path| path != &candidate.path);
                         }
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(
-                                candidate
-                                    .path
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .into_owned(),
+                    1 => {
+                        let name = candidate
+                            .path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&name)
+                                    .size(tokens::type_scale::BODY)
+                                    .color(palette.text_primary),
                             )
-                            .size(tokens::type_scale::BODY),
-                        );
-                    })
-                    .response
-                    .on_hover_text(candidate.path.display().to_string());
-                    ui.label(
-                        egui::RichText::new(
-                            candidate
-                                .modified
-                                .map(format_modified)
-                                .unwrap_or_else(|| "unknown".to_owned()),
+                            .truncate(),
                         )
-                        .size(tokens::type_scale::SECONDARY)
-                        .color(palette.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(storage::format_bytes(candidate.bytes))
-                            .size(tokens::type_scale::SECONDARY)
-                            .color(palette.text_secondary),
-                    );
-                    ui.end_row();
-                }
-            });
+                        .on_hover_text(candidate.path.display().to_string());
+                    }
+                    2 => {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(
+                                    candidate
+                                        .modified
+                                        .map(format_modified)
+                                        .unwrap_or_else(|| "unknown".to_owned()),
+                                )
+                                .size(tokens::type_scale::SECONDARY)
+                                .color(palette.text_secondary),
+                            )
+                            .truncate(),
+                        );
+                    }
+                    _ => {
+                        ui.label(
+                            egui::RichText::new(storage::format_bytes(candidate.bytes))
+                                .size(tokens::type_scale::SECONDARY)
+                                .color(palette.text_secondary),
+                        );
+                    }
+                },
+            );
+        }
         if summary.candidates.len() > 400 {
             components::caption(
                 ui,
@@ -2519,13 +2600,21 @@ impl DiskPilotApp {
             .description("Inspect file metadata without opening file contents.")
             .show(ui, &palette, |_ui| {});
         let scanning = self.scan_receiver.is_some();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Scan mode").size(tokens::type_scale::BODY));
+        let modes = [ScanMode::Folder, ScanMode::Drive];
+        let labels = ["Folder", "Drive"];
+        let mode_index = modes
+            .iter()
+            .position(|mode| *mode == self.scan_mode)
+            .unwrap_or(0);
+        let mut mode_choice = None;
+        components::form_row(ui, &palette, "Scan mode", |ui| {
             ui.add_enabled_ui(!scanning, |ui| {
-                ui.selectable_value(&mut self.scan_mode, ScanMode::Folder, "Folder");
-                ui.selectable_value(&mut self.scan_mode, ScanMode::Drive, "Drive");
+                mode_choice = components::segmented(ui, &palette, &labels, mode_index);
             });
         });
+        if let Some(index) = mode_choice {
+            self.scan_mode = modes[index];
+        }
         match self.scan_mode {
             ScanMode::Folder => {
                 if components::path_field(
@@ -2643,11 +2732,11 @@ impl DiskPilotApp {
         if let Some(report) = self.scan_report.as_ref() {
             ui.add_space(tokens::space::MD);
             ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Scan results")
-                        .size(tokens::type_scale::SECTION_TITLE)
-                        .strong(),
-                );
+                ui.label(components::emphasis(
+                    "Scan results",
+                    tokens::type_scale::SECTION_TITLE,
+                    palette.text_primary,
+                ));
                 if report.cancelled {
                     components::status_badge(ui, &palette, Tone::Warning, "Partial results");
                 }
@@ -2686,36 +2775,64 @@ impl DiskPilotApp {
                         },
                     );
                 }
-                egui::Grid::new("largest-folders")
-                    .num_columns(2)
-                    .spacing([tokens::space::LG, tokens::space::XS])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for folder in report.folders.iter().filter(|folder| {
-                            search.is_empty() || folder.name.to_lowercase().contains(&search)
-                        }) {
-                            ui.label(
-                                egui::RichText::new(&folder.name).size(tokens::type_scale::BODY),
-                            );
-                            ui.label(
-                                egui::RichText::new(storage::format_bytes(folder.size))
+                let folder_columns = [
+                    components::Column::new("Folder", 0.0),
+                    components::Column::new("Size", 140.0).right(),
+                ];
+                let folder_widths = components::table_widths(ui.available_width(), &folder_columns);
+                components::table_header(ui, &palette, &folder_columns, &folder_widths);
+                for (index, folder) in report
+                    .folders
+                    .iter()
+                    .filter(|folder| {
+                        search.is_empty() || folder.name.to_lowercase().contains(&search)
+                    })
+                    .enumerate()
+                {
+                    components::table_row(
+                        ui,
+                        &palette,
+                        &folder_columns,
+                        &folder_widths,
+                        index % 2 == 1,
+                        |column, ui| {
+                            let text = if column == 0 {
+                                egui::RichText::new(&folder.name)
                                     .size(tokens::type_scale::BODY)
-                                    .color(palette.text_secondary),
-                            );
-                        }
-                    });
+                                    .color(palette.text_primary)
+                            } else {
+                                egui::RichText::new(storage::format_bytes(folder.size))
+                                    .size(tokens::type_scale::SECONDARY)
+                                    .color(palette.text_secondary)
+                            };
+                            ui.add(egui::Label::new(text).truncate());
+                        },
+                    );
+                }
             });
             egui::CollapsingHeader::new(
                 egui::RichText::new("Largest files").size(tokens::type_scale::CARD_TITLE),
             )
             .default_open(true)
             .show(ui, |ui| {
+                let sorts = [FileSort::Size, FileSort::Name, FileSort::Modified];
+                let sort_labels = ["Size", "Name", "Modified"];
+                let sort_index = sorts
+                    .iter()
+                    .position(|sort| *sort == self.file_sort)
+                    .unwrap_or(0);
+                let mut sort_choice = None;
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Sort by").size(tokens::type_scale::SECONDARY));
-                    ui.selectable_value(&mut self.file_sort, FileSort::Size, "Size");
-                    ui.selectable_value(&mut self.file_sort, FileSort::Name, "Name");
-                    ui.selectable_value(&mut self.file_sort, FileSort::Modified, "Modified");
+                    ui.label(
+                        egui::RichText::new("Sort by")
+                            .size(tokens::type_scale::SECONDARY)
+                            .color(palette.text_secondary),
+                    );
+                    sort_choice = components::segmented(ui, &palette, &sort_labels, sort_index);
                 });
+                if let Some(index) = sort_choice {
+                    self.file_sort = sorts[index];
+                }
                 let mut files: Vec<_> = report
                     .largest_files
                     .iter()
@@ -2738,53 +2855,73 @@ impl DiskPilotApp {
                         "Change the search text to review the largest files from this scan.",
                     );
                 } else {
-                    egui::Grid::new("largest-files-table")
-                        .num_columns(4)
-                        .spacing([tokens::space::MD, tokens::space::XS])
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for heading in ["File", "Last modified", "Size", "Location"] {
-                                ui.label(
-                                    egui::RichText::new(heading)
-                                        .size(tokens::type_scale::SECONDARY)
-                                        .strong()
-                                        .color(palette.text_secondary),
-                                );
-                            }
-                            ui.end_row();
-                            for file in files {
-                                let name =
-                                    file.path.file_name().unwrap_or_default().to_string_lossy();
-                                ui.label(
-                                    egui::RichText::new(name.as_ref())
-                                        .size(tokens::type_scale::BODY),
-                                )
-                                .on_hover_text(file.path.display().to_string());
-                                ui.label(
-                                    egui::RichText::new(
-                                        file.modified
-                                            .map(format_modified)
-                                            .unwrap_or_else(|| "unknown".to_owned()),
+                    let columns = [
+                        components::Column::new("File", 0.0),
+                        components::Column::new("Last modified", 150.0),
+                        components::Column::new("Size", 96.0).right(),
+                        components::Column::new("Location", 88.0).right(),
+                    ];
+                    let widths = components::table_widths(ui.available_width(), &columns);
+                    components::table_header(ui, &palette, &columns, &widths);
+                    let mut reveal_error: Option<String> = None;
+                    for (index, file) in files.iter().enumerate() {
+                        let name = file.path.file_name().unwrap_or_default().to_string_lossy();
+                        components::table_row(
+                            ui,
+                            &palette,
+                            &columns,
+                            &widths,
+                            index % 2 == 1,
+                            |column, ui| match column {
+                                0 => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(name.as_ref())
+                                                .size(tokens::type_scale::BODY)
+                                                .color(palette.text_primary),
+                                        )
+                                        .truncate(),
                                     )
-                                    .size(tokens::type_scale::SECONDARY)
-                                    .color(palette.text_secondary),
-                                );
-                                ui.label(
-                                    egui::RichText::new(storage::format_bytes(file.size))
-                                        .size(tokens::type_scale::BODY)
-                                        .color(palette.text_secondary),
-                                );
-                                if components::secondary_button(ui, &palette, "Show").clicked() {
-                                    if let Err(error) = reveal_file(&file.path) {
-                                        self.analyzer_message =
-                                            format!("Could not open the file location: {error}");
-                                    } else {
-                                        self.analyzer_message.clear();
+                                    .on_hover_text(file.path.display().to_string());
+                                }
+                                1 => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(
+                                                file.modified
+                                                    .map(format_modified)
+                                                    .unwrap_or_else(|| "unknown".to_owned()),
+                                            )
+                                            .size(tokens::type_scale::SECONDARY)
+                                            .color(palette.text_secondary),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                                2 => {
+                                    ui.label(
+                                        egui::RichText::new(storage::format_bytes(file.size))
+                                            .size(tokens::type_scale::SECONDARY)
+                                            .color(palette.text_secondary),
+                                    );
+                                }
+                                _ => {
+                                    if components::secondary_button(ui, &palette, "Show").clicked()
+                                    {
+                                        reveal_error = Some(match reveal_file(&file.path) {
+                                            Ok(()) => String::new(),
+                                            Err(error) => {
+                                                format!("Could not open the file location: {error}")
+                                            }
+                                        });
                                     }
                                 }
-                                ui.end_row();
-                            }
-                        });
+                            },
+                        );
+                    }
+                    if let Some(message) = reveal_error {
+                        self.analyzer_message = message;
+                    }
                 }
             });
             egui::CollapsingHeader::new(
@@ -2798,22 +2935,38 @@ impl DiskPilotApp {
                 if !matching_types {
                     components::caption(ui, &palette, "No file types match this filter.");
                 }
-                egui::Grid::new("file-types")
-                    .num_columns(2)
-                    .spacing([tokens::space::LG, tokens::space::XS])
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (kind, size) in report.file_types.iter().filter(|(kind, _)| {
-                            search.is_empty() || kind.to_lowercase().contains(&search)
-                        }) {
-                            ui.label(egui::RichText::new(kind).size(tokens::type_scale::BODY));
-                            ui.label(
-                                egui::RichText::new(storage::format_bytes(*size))
+                let type_columns = [
+                    components::Column::new("Type", 0.0),
+                    components::Column::new("Size", 140.0).right(),
+                ];
+                let type_widths = components::table_widths(ui.available_width(), &type_columns);
+                components::table_header(ui, &palette, &type_columns, &type_widths);
+                for (index, (kind, size)) in report
+                    .file_types
+                    .iter()
+                    .filter(|(kind, _)| search.is_empty() || kind.to_lowercase().contains(&search))
+                    .enumerate()
+                {
+                    components::table_row(
+                        ui,
+                        &palette,
+                        &type_columns,
+                        &type_widths,
+                        index % 2 == 1,
+                        |column, ui| {
+                            let text = if column == 0 {
+                                egui::RichText::new(kind)
                                     .size(tokens::type_scale::BODY)
-                                    .color(palette.text_secondary),
-                            );
-                        }
-                    });
+                                    .color(palette.text_primary)
+                            } else {
+                                egui::RichText::new(storage::format_bytes(*size))
+                                    .size(tokens::type_scale::SECONDARY)
+                                    .color(palette.text_secondary)
+                            };
+                            ui.add(egui::Label::new(text).truncate());
+                        },
+                    );
+                }
             });
         }
     }
@@ -2855,6 +3008,13 @@ fn render_drive_card(
     let used = storage::format_bytes(drive.used_bytes());
     let free = storage::format_bytes(drive.free_bytes);
     let total = storage::format_bytes(drive.total_bytes);
+    let status = if free_percent <= config.critical_free_percent {
+        Tone::Danger
+    } else if free_percent <= config.warning_free_percent {
+        Tone::Warning
+    } else {
+        Tone::Success
+    };
     let row = components::CapacityRow {
         root: &drive.root,
         label: &drive.label,
@@ -2865,20 +3025,27 @@ fn render_drive_card(
         free: &free,
         total: &total,
         prominent,
+        status,
     };
     components::capacity_card(ui, palette, &row, color);
-    components::status_badge(
-        ui,
-        palette,
-        if free_percent <= config.critical_free_percent {
-            Tone::Danger
-        } else if free_percent <= config.warning_free_percent {
-            Tone::Warning
-        } else {
-            Tone::Success
-        },
-        &format!("{free_percent:.1}% free"),
-    );
+}
+
+/// Centres page content on wide windows so lines of text stay readable.
+fn page_content(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let max = tokens::layout::CONTENT_MAX_WIDTH;
+    let available = ui.available_width();
+    if available > max + 1.0 {
+        let padding = (available - max) / 2.0;
+        ui.horizontal(|ui| {
+            ui.add_space(padding);
+            ui.vertical(|ui| {
+                ui.set_width(max);
+                add(ui);
+            });
+        });
+    } else {
+        add(ui);
+    }
 }
 
 /// Idle frames must not repeat themselves: a fast poll is only scheduled while a one-shot
@@ -2973,14 +3140,16 @@ impl eframe::App for DiskPilotApp {
             .show(context, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| match self.page {
-                        Page::Dashboard => self.dashboard(ui),
-                        Page::Settings => self.settings(ui),
-                        Page::Analyzer => self.analyzer(ui),
-                        Page::Relocation => self.relocation(ui),
-                        Page::Automation => self.automation_page(ui),
-                        Page::Activity => self.activity_page(ui),
-                        Page::Cleanup => self.cleanup_page(ui),
+                    .show(ui, |ui| {
+                        page_content(ui, |ui| match self.page {
+                            Page::Dashboard => self.dashboard(ui),
+                            Page::Settings => self.settings(ui),
+                            Page::Analyzer => self.analyzer(ui),
+                            Page::Relocation => self.relocation(ui),
+                            Page::Automation => self.automation_page(ui),
+                            Page::Activity => self.activity_page(ui),
+                            Page::Cleanup => self.cleanup_page(ui),
+                        });
                     });
             });
     }
@@ -3379,6 +3548,7 @@ mod tests {
         app.confirm_clear_activity = true;
         app.confirm_rule_remove = Some(0);
         let context = egui::Context::default();
+        app.palette = app.theme.apply(&context);
         let output = context.run(raw_input(700.0, 480.0), |context| {
             egui::CentralPanel::default().show(context, |ui| {
                 app.relocation(ui);

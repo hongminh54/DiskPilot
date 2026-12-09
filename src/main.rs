@@ -31,7 +31,8 @@ fn main() -> eframe::Result<()> {
                 ui::tokens::layout::MIN_WINDOW_WIDTH,
                 ui::tokens::layout::MIN_WINDOW_HEIGHT,
             ])
-            .with_title("DiskPilot"),
+            .with_title("DiskPilot")
+            .with_icon(ui::icons::app_icon()),
         ..Default::default()
     };
 

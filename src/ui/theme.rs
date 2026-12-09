@@ -3,12 +3,12 @@
 //! One style is produced for one palette, so no page carries its own theme code.
 
 use super::tokens::{self, DARK, LIGHT, Palette};
-use eframe::egui::{self, FontData, FontDefinitions, FontFamily, Stroke, Style, Visuals};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, Stroke, Style, Visuals};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -60,6 +60,7 @@ pub struct Theme {
     system_light: bool,
     checked: Option<Instant>,
     applied: Option<(ThemeMode, bool)>,
+    fonts_installed: bool,
 }
 
 impl Theme {
@@ -72,6 +73,7 @@ impl Theme {
             system_light,
             checked: (mode == ThemeMode::System).then(Instant::now),
             applied: None,
+            fonts_installed: false,
         }
     }
 
@@ -93,6 +95,12 @@ impl Theme {
 
     /// Applies the style once per resolved change and reports the palette in use.
     pub fn apply(&mut self, context: &egui::Context) -> Palette {
+        // Hosts that do not install fonts in their creation closure (tests, embedders)
+        // still get the semibold family before their first frame is laid out.
+        if !self.fonts_installed {
+            install_system_font(context);
+            self.fonts_installed = true;
+        }
         self.palette = self.mode.palette(self.system_light);
         debug_assert!(
             self.palette.readable(),
@@ -125,32 +133,69 @@ pub fn style_for(palette: Palette) -> Style {
     colors.extreme_bg_color = palette.surface_elevated;
     colors.hyperlink_color = palette.accent;
     colors.override_text_color = None;
-    colors.selection.bg_fill = with_alpha(palette.accent, 120);
+    colors.selection.bg_fill = Palette::tint(palette.accent, 90);
     colors.selection.stroke.color = palette.text_primary;
+    colors.slider_trailing_fill = true;
     colors.widgets.noninteractive.fg_stroke.color = palette.text_primary;
     colors.widgets.noninteractive.bg_stroke.color = palette.border;
+    colors.widgets.noninteractive.bg_fill = palette.surface;
+    colors.widgets.noninteractive.weak_bg_fill = palette.surface;
     colors.widgets.inactive.fg_stroke.color = palette.text_primary;
     colors.widgets.inactive.bg_fill = palette.surface_elevated;
+    colors.widgets.inactive.weak_bg_fill = palette.surface;
     colors.widgets.inactive.bg_stroke.color = palette.border;
     colors.widgets.hovered.fg_stroke.color = palette.text_primary;
     colors.widgets.hovered.bg_fill = palette.surface_elevated;
+    colors.widgets.hovered.weak_bg_fill = palette.surface_elevated;
     colors.widgets.hovered.bg_stroke.color = palette.accent;
     colors.widgets.active.fg_stroke.color = palette.text_primary;
     colors.widgets.active.bg_fill = palette.accent;
+    colors.widgets.active.weak_bg_fill = Palette::tint(palette.accent, 70);
     colors.widgets.active.bg_stroke.color = palette.accent;
     colors.widgets.open.fg_stroke.color = palette.text_primary;
     colors.widgets.open.bg_fill = palette.surface_elevated;
+    colors.widgets.open.weak_bg_fill = palette.surface_elevated;
     colors.widgets.open.bg_stroke.color = palette.accent;
-    colors.window_corner_radius = (6.0).into();
-    colors.menu_corner_radius = (6.0).into();
+    // One control radius for every widget keeps custom frames and native widgets in step.
+    for widget in [
+        &mut colors.widgets.noninteractive,
+        &mut colors.widgets.inactive,
+        &mut colors.widgets.hovered,
+        &mut colors.widgets.active,
+        &mut colors.widgets.open,
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(tokens::radius::SMALL as u8);
+    }
+    let shadow = egui::Shadow {
+        offset: [0, 2],
+        blur: 12,
+        spread: 0,
+        color: Color32::from_black_alpha(48),
+    };
+    colors.window_shadow = shadow;
+    colors.popup_shadow = shadow;
+    colors.window_corner_radius = egui::CornerRadius::same(tokens::radius::MEDIUM as u8);
+    colors.menu_corner_radius = egui::CornerRadius::same(tokens::radius::SMALL as u8);
     colors.window_stroke = Stroke::new(1.0_f32, palette.border);
     colors.warn_fg_color = palette.warning;
     colors.error_fg_color = palette.danger;
 
     style.spacing.item_spacing = egui::vec2(tokens::space::SM, tokens::space::SM);
     style.spacing.window_margin = egui::Margin::same(tokens::space::LG as i8);
-    style.spacing.button_padding = egui::vec2(tokens::space::MD, tokens::space::XS + 2.0);
+    style.spacing.button_padding = egui::vec2(tokens::space::MD, 7.0);
     style.spacing.indent = tokens::space::MD;
+    style.spacing.interact_size = egui::vec2(44.0, tokens::layout::ROW_HEIGHT);
+    style.spacing.slider_width = 180.0;
+    style.spacing.text_edit_width = 240.0;
+    style.spacing.icon_width = tokens::layout::ICON;
+    style.spacing.icon_width_inner = 10.0;
+    style.spacing.icon_spacing = tokens::space::SM;
+    style.spacing.menu_margin = egui::Margin::same(tokens::space::XS as i8);
+    let mut scroll = egui::style::ScrollStyle::thin();
+    scroll.bar_width = 8.0;
+    scroll.floating_width = 4.0;
+    scroll.floating_allocated_width = 4.0;
+    style.spacing.scroll = scroll;
 
     set_text_size(
         &mut style,
@@ -168,11 +213,7 @@ pub fn style_for(palette: Palette) -> Style {
         egui::TextStyle::Small,
         tokens::type_scale::SECONDARY,
     );
-    set_text_size(
-        &mut style,
-        egui::TextStyle::Monospace,
-        tokens::type_scale::BODY,
-    );
+    set_text_size(&mut style, egui::TextStyle::Monospace, 12.5);
     style
 }
 
@@ -182,39 +223,58 @@ fn set_text_size(style: &mut Style, which: egui::TextStyle, size: f32) {
     }
 }
 
-fn with_alpha(color: egui::Color32, alpha: u8) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
-}
-
-/// Loads Segoe UI from the Windows font folder when it is present, so the interface looks
-/// native without shipping a font file in the repository.
+/// Loads Segoe UI and Segoe UI Semibold from the Windows font folder when present,
+/// so headings have a real weight hierarchy without shipping font files in the repository.
+///
+/// The named family is always registered, falling back to the regular face, so that
+/// `FontFamily::Name("semibold")` can be requested on any platform without a panic.
 pub fn install_system_font(context: &egui::Context) -> bool {
-    static INSTALLED: OnceLock<bool> = OnceLock::new();
-    *INSTALLED.get_or_init(|| {
-        let Some(bytes) = segoe_ui_bytes() else {
-            return false;
-        };
-        let data = FontData::from_owned(bytes);
-        let mut fonts = FontDefinitions::default();
+    let mut fonts = FontDefinitions::default();
+    let default_proportional = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .and_then(|names| names.first())
+        .cloned();
+
+    let regular = segoe_ui_bytes(&["segoeui.ttf", "SegoeUI.ttf"]).map(|bytes| {
         fonts
             .font_data
-            .insert("segoe-ui".to_owned(), Arc::new(data));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            fonts
-                .families
-                .entry(family)
-                .or_default()
-                .insert(0, "segoe-ui".to_owned());
-        }
-        context.set_fonts(fonts);
-        true
-    })
+            .insert("segoe-ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        "segoe-ui".to_owned()
+    });
+    if let Some(name) = &regular {
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, name.clone());
+    }
+
+    let semibold = segoe_ui_bytes(&["seguisb.ttf", "segoeuib.ttf"]).map(|bytes| {
+        fonts.font_data.insert(
+            "segoe-ui-semibold".to_owned(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
+        "segoe-ui-semibold".to_owned()
+    });
+    // Keep the named family resolvable when Windows lacks the semibold face:
+    // it falls back to the regular face instead of a missing-font panic.
+    let fallback = semibold
+        .or(regular.clone())
+        .or(default_proportional)
+        .unwrap_or_else(|| "Ubuntu-Light".to_owned());
+    fonts.families.insert(
+        FontFamily::Name(tokens::SEMIBOLD_FAMILY.into()),
+        vec![fallback],
+    );
+    context.set_fonts(fonts);
+    regular.is_some()
 }
 
-fn segoe_ui_bytes() -> Option<Vec<u8>> {
+fn segoe_ui_bytes(files: &[&str]) -> Option<Vec<u8>> {
     let windir = std::env::var_os("WINDIR")?;
     let folder = PathBuf::from(windir).join("Fonts");
-    for file in ["segoeui.ttf", "SegoeUI.ttf"] {
+    for file in files {
         if let Ok(bytes) = fs::read(folder.join(file)) {
             return Some(bytes);
         }

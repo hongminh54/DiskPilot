@@ -86,8 +86,11 @@ pub fn paint(ui: &mut egui::Ui, rect: Rect, icon: Icon, color: Color32) {
             canvas.line(&[(13.5, 11.0), (13.5, 17.0)]);
         }
         Icon::Automation => {
-            canvas.circle(12.0, 12.0, 8.0);
-            canvas.line(&[(12.0, 8.0), (12.0, 12.0), (15.5, 14.0)]);
+            canvas.circle(6.0, 6.0, 2.4);
+            canvas.circle(18.0, 12.0, 2.4);
+            canvas.circle(6.0, 18.0, 2.4);
+            canvas.line(&[(8.2, 7.2), (15.8, 10.8)]);
+            canvas.line(&[(8.2, 16.8), (15.8, 13.2)]);
         }
         Icon::Log => {
             for y in [6.0, 12.0, 18.0] {
@@ -149,7 +152,7 @@ pub fn paint(ui: &mut egui::Ui, rect: Rect, icon: Icon, color: Color32) {
 
 /// Stroke width that stays legible from 14 pt to 28 pt glyph sizes.
 pub fn stroke_width(size: f32) -> f32 {
-    (size / 24.0 * 1.7).clamp(1.0, 2.0)
+    (size / 24.0 * 2.0).clamp(1.3, 2.2)
 }
 
 struct Canvas {
@@ -195,6 +198,70 @@ impl Canvas {
             self.stroke.color,
         );
     }
+}
+
+/// Square window icon generated at start-up: an accent tile with a drive glyph.
+/// Window managers need raw RGBA, so it is rasterised here instead of shipping a PNG.
+pub fn app_icon() -> egui::IconData {
+    const SIZE: u32 = 64;
+    const SAMPLES: u32 = 4;
+    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let mut background = 0u32;
+            let mut glyph = 0u32;
+            for sample_y in 0..SAMPLES {
+                for sample_x in 0..SAMPLES {
+                    let px = x as f32 + (sample_x as f32 + 0.5) / SAMPLES as f32;
+                    let py = y as f32 + (sample_y as f32 + 0.5) / SAMPLES as f32;
+                    if !in_round_rect(px, py, 2.0, 2.0, 62.0, 62.0, 14.0) {
+                        continue;
+                    }
+                    background += 1;
+                    let body = in_round_rect(px, py, 12.0, 24.0, 52.0, 40.0, 6.0);
+                    let slot = in_round_rect(px, py, 18.0, 29.5, 38.0, 34.5, 2.5);
+                    let lamp = (px - 45.5).powi(2) + (py - 32.0).powi(2) <= 2.6_f32.powi(2);
+                    if body && !slot && !lamp {
+                        glyph += 1;
+                    }
+                }
+            }
+            let total = (SAMPLES * SAMPLES) as f32;
+            let alpha = background as f32 / total;
+            let mix = if background > 0 {
+                glyph as f32 / background as f32
+            } else {
+                0.0
+            };
+            let t = y as f32 / (SIZE - 1) as f32;
+            let base = [
+                lerp_channel(0x2B as f32, 0x0F as f32, t),
+                lerp_channel(0x88 as f32, 0x4C as f32, t),
+                lerp_channel(0xE0 as f32, 0x8A as f32, t),
+            ];
+            let index = ((y * SIZE + x) * 4) as usize;
+            rgba[index] = lerp_channel(base[0], 255.0, mix).round() as u8;
+            rgba[index + 1] = lerp_channel(base[1], 255.0, mix).round() as u8;
+            rgba[index + 2] = lerp_channel(base[2], 255.0, mix).round() as u8;
+            rgba[index + 3] = (alpha * 255.0).round() as u8;
+        }
+    }
+    egui::IconData {
+        rgba,
+        width: SIZE,
+        height: SIZE,
+    }
+}
+
+fn lerp_channel(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t.clamp(0.0, 1.0)
+}
+
+/// Coverage test for a rounded rectangle; also used for the generated icon's glyph.
+fn in_round_rect(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32) -> bool {
+    let nearest_x = x.clamp(x0 + radius, x1 - radius);
+    let nearest_y = y.clamp(y0 + radius, y1 - radius);
+    (x - nearest_x).powi(2) + (y - nearest_y).powi(2) <= radius * radius
 }
 
 #[cfg(test)]
@@ -291,9 +358,20 @@ mod tests {
 
     #[test]
     fn stroke_weight_stays_in_a_legible_range() {
-        assert_eq!(stroke_width(8.0), 1.0, "tiny glyphs keep a visible line");
-        assert_eq!(stroke_width(24.0), 1.7);
-        assert_eq!(stroke_width(60.0), 2.0, "large glyphs do not turn bold");
+        assert_eq!(stroke_width(8.0), 1.3, "tiny glyphs keep a visible line");
+        assert_eq!(stroke_width(24.0), 2.0);
+        assert_eq!(stroke_width(60.0), 2.2, "large glyphs do not turn bold");
         assert!(stroke_width(14.0) < stroke_width(24.0));
+    }
+
+    #[test]
+    fn app_icon_is_an_opaque_square_with_transparent_corners() {
+        let icon = app_icon();
+        assert_eq!(icon.width, 64);
+        assert_eq!(icon.height, 64);
+        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
+        assert_eq!(icon.rgba[3], 0, "the rounded corner stays transparent");
+        let center = ((32 * 64 + 32) * 4) as usize;
+        assert_eq!(icon.rgba[center + 3], 255, "the tile body is opaque");
     }
 }

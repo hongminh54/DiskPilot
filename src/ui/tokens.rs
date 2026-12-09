@@ -69,32 +69,59 @@ pub mod space {
 
 /// Typography scale, in points.
 pub mod type_scale {
-    pub const PAGE_TITLE: f32 = 24.0;
-    pub const SECTION_TITLE: f32 = 17.0;
+    pub const PAGE_TITLE: f32 = 26.0;
+    pub const SECTION_TITLE: f32 = 16.5;
     pub const CARD_TITLE: f32 = 15.0;
     pub const BODY: f32 = 13.5;
     pub const SECONDARY: f32 = 11.5;
-    pub const STAT: f32 = 28.0;
+    pub const STAT: f32 = 30.0;
 }
 
 pub mod layout {
-    pub const SIDEBAR_WIDTH: f32 = 200.0;
-    pub const CONTENT_PADDING: f32 = 20.0;
+    pub const SIDEBAR_WIDTH: f32 = 208.0;
+    pub const CONTENT_PADDING: f32 = 24.0;
+    pub const CONTENT_MAX_WIDTH: f32 = 1120.0;
     pub const MIN_WINDOW_WIDTH: f32 = 850.0;
     pub const MIN_WINDOW_HEIGHT: f32 = 600.0;
     pub const ICON: f32 = 18.0;
-    pub const ICON_SMALL: f32 = 14.0;
-    pub const ROW_HEIGHT: f32 = 24.0;
-    pub const NAV_ROW_HEIGHT: f32 = 34.0;
-    pub const CAPACITY_BAR_HEIGHT: f32 = 12.0;
+    pub const ICON_SMALL: f32 = 15.0;
+    pub const ROW_HEIGHT: f32 = 34.0;
+    pub const NAV_ROW_HEIGHT: f32 = 40.0;
+    pub const TABLE_ROW_HEIGHT: f32 = 34.0;
+    pub const CAPACITY_BAR_HEIGHT: f32 = 8.0;
 }
 
 pub mod radius {
     pub const SMALL: f32 = 6.0;
-    pub const MEDIUM: f32 = 8.0;
+    pub const MEDIUM: f32 = 10.0;
+    pub const LARGE: f32 = 12.0;
+    /// Radius for pill-shaped badges; matches a 22 pt tall capsule.
+    pub const PILL: f32 = 11.0;
 }
 
+/// Named font family holding Segoe UI Semibold when Windows provides it.
+pub const SEMIBOLD_FAMILY: &str = "semibold";
+
 impl Palette {
+    /// Transparent version of a palette colour, used for tinted surfaces such as
+    /// selected navigation rows, badges, and information banners.
+    pub fn tint(color: Color32, alpha: u8) -> Color32 {
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
+    }
+
+    /// Opaque mix of a base surface and an overlay colour. Use this for card fills:
+    /// a translucent fill would let the drop shadow behind the card show through.
+    pub fn mix(base: Color32, overlay: Color32, alpha: u8) -> Color32 {
+        let t = alpha as f32 / 255.0;
+        let channel =
+            |from: u8, to: u8| (from as f32 + (to as f32 - from as f32) * t).round() as u8;
+        Color32::from_rgb(
+            channel(base.r(), overlay.r()),
+            channel(base.g(), overlay.g()),
+            channel(base.b(), overlay.b()),
+        )
+    }
+
     /// Relative luminance, used to keep text readable on any surface.
     pub fn luminance(color: Color32) -> f32 {
         let channel = |value: u8| {
