@@ -774,6 +774,9 @@ It should provide powerful functionality without hiding risks from the user.
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
 
+`graphify-out/` and `.agents/` are local-only helper data and are not tracked in Git.
+The knowledge graph is rebuilt with `graphify update .` after code changes.
+
 When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
 
 Rules:
